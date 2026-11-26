@@ -57,7 +57,7 @@ export default function SharedWithMe() {
           <div>
             <h1 className="text-3xl font-extrabold tracking-tight text-[#202020]">Shared with me</h1>
             <p className="mt-1 text-sm font-medium text-gray-500">
-              Shared with you directly or through your workspaces · {docs.length} {docs.length === 1 ? "document" : "documents"}
+              Documents from workspaces you're a member of · {docs.length} {docs.length === 1 ? "document" : "documents"}
             </p>
           </div>
         </div>
@@ -68,7 +68,7 @@ export default function SharedWithMe() {
         onUpdate={handleUpdate}
         emptyIcon={Users}
         emptyTitle="Nothing shared with you yet"
-        emptyDescription="When someone shares a document with you or invites you to their workspace, it will appear here."
+        emptyDescription="When someone invites you to their workspace, their documents will appear here."
         emptyAction={{
           label: "Go to Workspaces",
           onClick: () => navigate("/workspaces"),

@@ -7,8 +7,6 @@ import {
   LayoutGrid, List, FolderKanban, Plus
 } from "lucide-react";
 import API from "../api/axios";
-import RoleBadge from "./RoleBadge";
-import { canFavorite, canTrash } from "../utils/roles";
 
 export default function DocumentsList({
   documents,
@@ -23,12 +21,11 @@ export default function DocumentsList({
   const [searchQuery, setSearchQuery] = useState("");
   const navigate = useNavigate();
 
-  const handleToggleFavorite = async (e, doc) => {
+  const handleToggleFavorite = async (e, id, currentFav) => {
     e.stopPropagation();
     try {
-      const res = await API.patch(`/documents/${doc._id}`, { isFavorite: !doc.isFavorite });
-      // The PATCH response has raw ids, so keep the populated owner/workspace from the list
-      if (onUpdate) onUpdate(doc._id, { ...res.data, owner: doc.owner, workspaceId: doc.workspaceId });
+      const res = await API.patch(`/documents/${id}`, { isFavorite: !currentFav });
+      if (onUpdate) onUpdate(id, res.data);
     } catch (error) {
       console.error(error);
     }
@@ -194,14 +191,12 @@ export default function DocumentsList({
                         {new Date(doc.updatedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                       </p>
                     </div>
-                    {canFavorite(doc) && (
-                      <button
-                        onClick={(e) => handleToggleFavorite(e, doc)}
-                        className={`rounded-full p-1.5 transition ${doc.isFavorite ? "text-amber-400 hover:bg-amber-50" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:bg-gray-100 hover:text-gray-500"}`}
-                      >
-                        <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
-                      </button>
-                    )}
+                    <button
+                      onClick={(e) => handleToggleFavorite(e, doc._id, doc.isFavorite)}
+                      className={`rounded-full p-1.5 transition ${doc.isFavorite ? "text-amber-400 hover:bg-amber-50" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:bg-gray-100 hover:text-gray-500"}`}
+                    >
+                      <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
+                    </button>
                   </div>
 
                   <div className="mt-4 flex items-center justify-between border-t border-gray-50 pt-3">
@@ -209,7 +204,6 @@ export default function DocumentsList({
                       <span className="rounded-md bg-gray-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">
                         {doc.type}
                       </span>
-                      <RoleBadge role={doc.myRole} />
                       {doc.workspaceId && doc.workspaceId.name && (
                         <span
                           className={`flex items-center gap-1 rounded-md bg-gradient-to-r ${doc.workspaceId.color || "from-violet-600 to-fuchsia-600"} px-2 py-1 text-[10px] font-bold text-white truncate max-w-[120px] shadow-sm`}
@@ -219,11 +213,9 @@ export default function DocumentsList({
                         </span>
                       )}
                     </div>
-                    {canTrash(doc) && (
-                      <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-md p-1.5 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
-                        <Trash2 size={16} />
-                      </button>
-                    )}
+                    <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-md p-1.5 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
+                      <Trash2 size={16} />
+                    </button>
                   </div>
                 </div>
               </motion.div>
@@ -272,23 +264,18 @@ export default function DocumentsList({
                   <span className="hidden rounded-md bg-gray-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-500 sm:inline-block">
                     {doc.type}
                   </span>
-                  <RoleBadge role={doc.myRole} className="hidden sm:inline-block" />
-                  {canFavorite(doc) && (
-                    <button
-                      onClick={(e) => handleToggleFavorite(e, doc)}
-                      className={`rounded-full p-2 transition ${doc.isFavorite ? "text-amber-400" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:text-amber-400"}`}
-                    >
-                      <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
-                    </button>
-                  )}
-                  {canTrash(doc) && (
-                    <button
-                      onClick={(e) => handleTrash(e, doc._id)}
-                      className="rounded-full p-2 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  )}
+                  <button
+                    onClick={(e) => handleToggleFavorite(e, doc._id, doc.isFavorite)}
+                    className={`rounded-full p-2 transition ${doc.isFavorite ? "text-amber-400" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:text-amber-400"}`}
+                  >
+                    <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
+                  </button>
+                  <button
+                    onClick={(e) => handleTrash(e, doc._id)}
+                    className="rounded-full p-2 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                  >
+                    <Trash2 size={16} />
+                  </button>
                 </div>
               </motion.div>
             ))}

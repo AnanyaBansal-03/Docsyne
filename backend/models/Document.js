@@ -14,23 +14,6 @@ const documentSchema = new mongoose.Schema(
       default: null,
     },
 
-    // 🆕 Restricted: only the owner and people shared directly can open it,
-    // even when it lives in a workspace (workspace membership gives no access)
-    restricted: { type: Boolean, default: false },
-
-    // 🆕 People blocked from this document even though they're in its workspace
-    // (added when the owner removes a workspace member from the document)
-    blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-
-    // 🆕 People this document is shared with directly (besides the owner)
-    collaborators: [
-      {
-        user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-        role: { type: String, enum: ["editor", "viewer"], default: "viewer" },
-        addedAt: { type: Date, default: Date.now },
-      },
-    ],
-
     // Comments (existing)
     comments: [
       {
@@ -55,7 +38,17 @@ const documentSchema = new mongoose.Schema(
       },
     ],
 
-    // Version history now lives in its own collection: see models/Version.js
+    // 🆕 Version History
+    versions: [
+      {
+        content: { type: String },
+        slides: { type: Array },
+        title: { type: String },
+        savedBy: { type: String }, // user name
+        savedById: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        savedAt: { type: Date, default: Date.now },
+      },
+    ],
 
     isFavorite: { type: Boolean, default: false },
     isTrashed: { type: Boolean, default: false },

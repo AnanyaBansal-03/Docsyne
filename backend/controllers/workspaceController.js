@@ -59,13 +59,7 @@ const getWorkspaceById = async (req, res) => {
     const documents = await Document.find({
       workspaceId: workspace._id,
       isTrashed: false,
-      // restricted documents only show for the owner and people shared directly
-      $or: [
-        { restricted: { $ne: true }, blockedUsers: { $ne: req.user._id } },
-        { owner: req.user._id },
-        { "collaborators.user": req.user._id },
-      ],
-    }).select("-versions").sort({ updatedAt: -1 });
+    }).sort({ updatedAt: -1 });
 
     res.json({ ...workspace.toObject(), documents });
   } catch (error) {
