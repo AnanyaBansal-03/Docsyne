@@ -15,6 +15,12 @@ const {
   getVersions,        // 🆕
   restoreVersion,     // 🆕
   deleteVersion,
+  getShareInfo,       // 🆕
+  shareDocument,      // 🆕
+  setRestricted,
+  unblockUser,
+  updateShareRole,    // 🆕
+  removeShare,        // 🆕
 } = require("../controllers/documentController");
 const { protect } = require("../middleware/authMiddleware");
 
@@ -39,5 +45,13 @@ router.post("/:id/versions", protect, createVersion);
 router.get("/:id/versions", protect, getVersions);
 router.post("/:id/versions/:versionId/restore", protect, restoreVersion);
 router.delete("/:id/versions/:versionId", protect, deleteVersion);  // 🆕
+
+// 🆕 Sharing
+router.get("/:id/share", protect, getShareInfo);
+router.post("/:id/share", protect, shareDocument);
+router.patch("/:id/restricted", protect, setRestricted);
+router.delete("/:id/blocked/:userId", protect, unblockUser);
+router.patch("/:id/share/:userId", protect, updateShareRole);
+router.delete("/:id/share/:userId", protect, removeShare);
 
 module.exports = router;

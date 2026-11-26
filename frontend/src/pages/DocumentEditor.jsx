@@ -6,11 +6,12 @@ import StarterKit from "@tiptap/starter-kit";
 import {
   ArrowLeft, Loader2, Bold, Italic, List, ListOrdered,
   Heading1, Heading2, Undo, Redo, Users, FolderKanban,
-  MessageSquare, X, Check, Send, Trash2, History, RotateCcw
+  MessageSquare, X, Check, Send, Trash2, History, RotateCcw, Share2, Eye
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import API from "../api/axios";
-import { connectSocket, disconnectSocket } from "../api/socket";
+import { connectSocket } from "../api/socket";
+import ShareModal from "../components/ShareModal";
 
 const ToolbarButton = ({ onClick, isActive, disabled, children }) => (
   <button
@@ -49,9 +50,17 @@ export default function DocumentEditor() {
   const [versions, setVersions] = useState([]);
   const [showVersions, setShowVersions] = useState(false);
   const [creatingVersion, setCreatingVersion] = useState(false);
+  const [versionCount, setVersionCount] = useState(0);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+
+  // Sharing / roles: "owner" | "editor" | "viewer"
+  const [myRole, setMyRole] = useState(null);
+  const [showShare, setShowShare] = useState(false);
+  const canEdit = myRole === "owner" || myRole === "editor";
 
   const socketRef = useRef(null);
   const editorRef = useRef(null);
+  const canEditRef = useRef(false);
   const isRemoteUpdate = useRef(false);
   const saveTimerRef = useRef(null);
   const editorContainerRef = useRef(null);
@@ -65,7 +74,8 @@ export default function DocumentEditor() {
         setTitle(res.data.title);
         setInitialContent(res.data.content || "");
         setComments(res.data.comments || []);
-        setVersions((res.data.versions || []).slice().reverse());
+        setVersionCount(res.data.versionCount || 0);
+        setMyRole(res.data.myRole || "viewer");
       } catch (error) {
         alert("Failed to load document");
         navigate("/documents");
@@ -82,72 +92,113 @@ export default function DocumentEditor() {
     const socket = connectSocket();
     socketRef.current = socket;
 
-    socket.on("connect", () => {
+    const joinRoom = () => {
       setSocketConnected(true);
       socket.emit("join-document", { documentId: id });
-    });
+    };
+    const onDisconnect = () => setSocketConnected(false);
 
-    socket.on("room-users", (users) => {
+    const onRoomUsers = (users) => {
       setLiveUsers(users.filter((u) => u.id !== socket.id));
-    });
+    };
 
-    socket.on("document-updated", ({ content }) => {
+    const onDocumentUpdated = ({ content }) => {
       if (editorRef.current && content !== editorRef.current.getHTML()) {
         isRemoteUpdate.current = true;
         editorRef.current.commands.setContent(content, false);
         isRemoteUpdate.current = false;
       }
-    });
+    };
 
-    socket.on("cursor-moved", ({ userId, name, initial, color, position }) => {
+    const onCursorMoved = ({ userId, name, initial, color, position }) => {
       setRemoteCursors((prev) => ({
         ...prev,
         [userId]: { name, initial, color, position },
       }));
-    });
+    };
 
-    socket.on("cursor-remove", ({ userId }) => {
+    const onCursorRemove = ({ userId }) => {
       setRemoteCursors((prev) => {
         const next = { ...prev };
         delete next[userId];
         return next;
       });
-    });
+    };
 
-    socket.on("comment-added", ({ comment }) => {
-      setComments((prev) => [...prev, comment]);
-    });
-    socket.on("comment-updated", ({ comment }) => {
+    const onCommentAdded = ({ comment }) => setComments((prev) => [...prev, comment]);
+    const onCommentUpdated = ({ comment }) =>
       setComments((prev) => prev.map((c) => (c._id === comment._id ? comment : c)));
-    });
-    socket.on("comment-deleted", ({ commentId }) => {
+    const onCommentDeleted = ({ commentId }) =>
       setComments((prev) => prev.filter((c) => c._id !== commentId));
-    });
+
+    // --- Sharing / roles (the server is the source of truth) ---
+    const leaveDocument = (message) => {
+      alert(message);
+      navigate("/documents");
+    };
+    const onDocumentRole = ({ documentId, role }) => {
+      if (documentId === id) setMyRole(role);
+    };
+    const onJoinDenied = ({ documentId }) => {
+      if (documentId === id) leaveDocument("You don't have access to this document.");
+    };
+    const onAccessRevoked = ({ documentId }) => {
+      if (documentId === id) leaveDocument("Your access to this document was removed.");
+    };
+    const onAccessChanged = ({ documentId }) => {
+      if (documentId !== id) return;
+      API.get(`/documents/${id}/share`)
+        .then((res) => setMyRole(res.data.myRole))
+        .catch(() => leaveDocument("Your access to this document was removed."));
+    };
+
+    // The socket is shared across pages, so it may already be connected
+    if (socket.connected) joinRoom();
+    socket.on("connect", joinRoom);
+    socket.on("disconnect", onDisconnect);
+    socket.on("room-users", onRoomUsers);
+    socket.on("document-updated", onDocumentUpdated);
+    socket.on("cursor-moved", onCursorMoved);
+    socket.on("cursor-remove", onCursorRemove);
+    socket.on("comment-added", onCommentAdded);
+    socket.on("comment-updated", onCommentUpdated);
+    socket.on("comment-deleted", onCommentDeleted);
+    socket.on("document-role", onDocumentRole);
+    socket.on("join-denied", onJoinDenied);
+    socket.on("access-revoked", onAccessRevoked);
+    socket.on("access-changed", onAccessChanged);
 
     return () => {
-      socket.off("connect");
-      socket.off("room-users");
-      socket.off("document-updated");
-      socket.off("cursor-moved");
-      socket.off("cursor-remove");
-      socket.off("comment-added");
-      socket.off("comment-updated");
-      socket.off("comment-deleted");
+      socket.emit("leave-document", { documentId: id });
+      socket.off("connect", joinRoom);
+      socket.off("disconnect", onDisconnect);
+      socket.off("room-users", onRoomUsers);
+      socket.off("document-updated", onDocumentUpdated);
+      socket.off("cursor-moved", onCursorMoved);
+      socket.off("cursor-remove", onCursorRemove);
+      socket.off("comment-added", onCommentAdded);
+      socket.off("comment-updated", onCommentUpdated);
+      socket.off("comment-deleted", onCommentDeleted);
+      socket.off("document-role", onDocumentRole);
+      socket.off("join-denied", onJoinDenied);
+      socket.off("access-revoked", onAccessRevoked);
+      socket.off("access-changed", onAccessChanged);
     };
-  }, [id, initialContent]);
+  }, [id, initialContent, navigate]);
 
   // 3. Initialize editor
   const editor = useEditor(
     {
       extensions: [StarterKit],
       content: initialContent || "",
+      editable: canEdit,
       editorProps: {
         attributes: {
           class: "prose prose-lg max-w-none focus:outline-none min-h-[500px] text-gray-800",
         },
       },
       onUpdate: ({ editor }) => {
-        if (isRemoteUpdate.current) return;
+        if (isRemoteUpdate.current || !canEditRef.current) return;
         const html = editor.getHTML();
         if (socketRef.current) {
           socketRef.current.emit("document-update", { documentId: id, content: html });
@@ -186,7 +237,17 @@ export default function DocumentEditor() {
     if (editor) editorRef.current = editor;
   }, [editor]);
 
+  // Keep the editor's read-only state in sync with the user's role
+  // (the role can change live when the owner edits sharing).
+  useEffect(() => {
+    canEditRef.current = canEdit;
+    if (!editor) return;
+    editor.setEditable(canEdit, false);
+    if (!canEdit && saveTimerRef.current) clearTimeout(saveTimerRef.current);
+  }, [editor, canEdit]);
+
   const handleTitleChange = async (e) => {
+    if (!canEdit) return;
     const newTitle = e.target.value;
     setTitle(newTitle);
     setSavingStatus("Saving...");
@@ -270,12 +331,30 @@ export default function DocumentEditor() {
     }
   };
 
-  // Version handlers
+  // Version handlers (history is loaded only when the panel is opened)
+  const loadVersions = async () => {
+    setLoadingVersions(true);
+    try {
+      const res = await API.get(`/documents/${id}/versions`);
+      setVersions(res.data);
+      setVersionCount(res.data.length);
+    } catch (error) {
+      console.error("Failed to load versions", error);
+    } finally {
+      setLoadingVersions(false);
+    }
+  };
+
+  useEffect(() => {
+    if (showVersions) loadVersions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showVersions, id]);
+
   const handleSaveVersion = async () => {
     setCreatingVersion(true);
     try {
-      const res = await API.post(`/documents/${id}/versions`);
-      setVersions([res.data, ...versions]);
+      await API.post(`/documents/${id}/versions`);
+      await loadVersions(); // the server keeps only the newest 50, so reload
     } catch (error) {
       alert("Failed to save version");
     } finally {
@@ -288,10 +367,10 @@ export default function DocumentEditor() {
     try {
       const res = await API.post(`/documents/${id}/versions/${versionId}/restore`);
 
-      setDocument(res.data);
+      setDocument((prev) => ({ ...prev, title: res.data.title }));
       setTitle(res.data.title);
       setInitialContent(res.data.content);
-      setVersions((res.data.versions || []).slice().reverse());
+      loadVersions();
 
       if (editor) {
         editor.commands.setContent(res.data.content || "");
@@ -315,7 +394,8 @@ export default function DocumentEditor() {
     if (!window.confirm("Delete this version? This cannot be undone.")) return;
     try {
       await API.delete(`/documents/${id}/versions/${versionId}`);
-      setVersions(versions.filter((v) => v._id !== versionId));
+      setVersions((prev) => prev.filter((v) => v._id !== versionId));
+      setVersionCount((c) => Math.max(0, c - 1));
     } catch (error) {
       alert(error.response?.data?.message || "Failed to delete version");
     }
@@ -361,6 +441,12 @@ export default function DocumentEditor() {
               {document.workspaceId.name}
             </span>
           )}
+
+          {!canEdit && (
+            <span className="flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+              <Eye size={12} /> View only
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-4">
@@ -392,6 +478,15 @@ export default function DocumentEditor() {
   </div>
 )}
 
+          {/* Share Button */}
+          <button
+            onClick={() => setShowShare(true)}
+            className="flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-violet-700"
+          >
+            <Share2 size={14} />
+            {myRole === "owner" ? "Share" : "People"}
+          </button>
+
           {/* History Button */}
           <button
             onClick={() => { setShowVersions(!showVersions); setShowComments(false); }}
@@ -402,7 +497,7 @@ export default function DocumentEditor() {
             }`}
           >
             <History size={14} />
-            History ({versions.length})
+            History ({versionCount})
           </button>
 
           {/* Comments Button */}
@@ -418,13 +513,15 @@ export default function DocumentEditor() {
             Comments ({comments.length})
           </button>
 
-          <span
-            className={`text-xs font-semibold ${
-              savingStatus === "Saved" ? "text-emerald-600" : "text-amber-500"
-            }`}
-          >
-            {savingStatus === "Saved" ? "✓ Saved" : "Saving..."}
-          </span>
+          {canEdit && (
+            <span
+              className={`text-xs font-semibold ${
+                savingStatus === "Saved" ? "text-emerald-600" : "text-amber-500"
+              }`}
+            >
+              {savingStatus === "Saved" ? "✓ Saved" : "Saving..."}
+            </span>
+          )}
         </div>
       </header>
 
@@ -437,11 +534,20 @@ export default function DocumentEditor() {
                 type="text"
                 value={title}
                 onChange={handleTitleChange}
+                readOnly={!canEdit}
                 placeholder="Untitled Document"
                 className="w-full border-none bg-transparent text-4xl font-extrabold tracking-tight text-gray-900 outline-none placeholder:text-gray-300"
               />
             </div>
 
+            {!canEdit && (
+              <div className="mx-8 flex items-center gap-2 border-b border-gray-100 pb-3 text-xs font-medium text-gray-500">
+                <Eye size={14} className="shrink-0 text-amber-600" />
+                You have view-only access. Changes from collaborators appear here live.
+              </div>
+            )}
+
+            {canEdit && (
             <div className="sticky top-0 z-10 mx-8 flex flex-wrap items-center gap-1 border-b border-gray-100 bg-white/95 pb-2 backdrop-blur">
               <ToolbarButton onClick={() => editor.chain().focus().toggleBold().run()} isActive={editor.isActive("bold")}><Bold size={16} /></ToolbarButton>
               <ToolbarButton onClick={() => editor.chain().focus().toggleItalic().run()} isActive={editor.isActive("italic")}><Italic size={16} /></ToolbarButton>
@@ -455,6 +561,7 @@ export default function DocumentEditor() {
               <ToolbarButton onClick={() => editor.chain().focus().undo().run()} disabled={!editor.can().undo()}><Undo size={16} /></ToolbarButton>
               <ToolbarButton onClick={() => editor.chain().focus().redo().run()} disabled={!editor.can().redo()}><Redo size={16} /></ToolbarButton>
             </div>
+            )}
 
             <div className="relative px-8 py-6" ref={editorContainerRef}>
               <EditorContent editor={editor} />
@@ -483,7 +590,7 @@ export default function DocumentEditor() {
             >
               <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                 <h3 className="text-sm font-bold text-gray-900">
-                  Version History ({versions.length})
+                  Version History ({versionCount})
                 </h3>
                 <button
                   onClick={() => setShowVersions(false)}
@@ -493,27 +600,35 @@ export default function DocumentEditor() {
                 </button>
               </div>
 
-              <div className="border-b border-gray-100 p-3">
-                <button
-                  onClick={handleSaveVersion}
-                  disabled={creatingVersion}
-                  className="w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-70"
-                >
-                  {creatingVersion ? "Saving..." : "📸 Save Version"}
-                </button>
-                <p className="mt-2 text-center text-[10px] text-gray-500">
-                  Snapshot the current state
-                </p>
-              </div>
+              {canEdit && (
+                <div className="border-b border-gray-100 p-3">
+                  <button
+                    onClick={handleSaveVersion}
+                    disabled={creatingVersion}
+                    className="w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-70"
+                  >
+                    {creatingVersion ? "Saving..." : "📸 Save Version"}
+                  </button>
+                  <p className="mt-2 text-center text-[10px] text-gray-500">
+                    Snapshot the current state
+                  </p>
+                </div>
+              )}
 
               <div className="flex-1 overflow-y-auto">
-                {versions.length === 0 ? (
+                {loadingVersions && versions.length === 0 ? (
+                  <div className="p-6 flex justify-center">
+                    <Loader2 size={20} className="animate-spin text-gray-400" />
+                  </div>
+                ) : versions.length === 0 ? (
                   <div className="p-6 text-center">
                     <History size={32} className="mx-auto mb-3 text-gray-300" />
                     <p className="text-xs text-gray-500">No versions yet</p>
-                    <p className="mt-1 text-[10px] text-gray-400">
-                      Click "Save Version" to create a snapshot
-                    </p>
+                    {canEdit && (
+                      <p className="mt-1 text-[10px] text-gray-400">
+                        Click "Save Version" to create a snapshot
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2 p-3">
@@ -525,7 +640,7 @@ export default function DocumentEditor() {
                         <div className="mb-2 flex items-center justify-between">
                           <div>
                             <p className="text-xs font-semibold text-gray-900">
-                              {index === 0 ? "Latest" : `v${versions.length - index}`}
+                              {index === 0 ? "Latest" : `v${versionCount - index}`}
                             </p>
                             <p className="text-[10px] text-gray-500">
                               {formatDate(version.savedAt)}
@@ -539,23 +654,25 @@ export default function DocumentEditor() {
                           {version.title}
                         </p>
                         
-                        {/* 🆕 Restore + Delete buttons side by side */}
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleRestoreVersion(version._id)}
-                            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-600 py-1.5 text-[10px] font-semibold text-white hover:bg-emerald-700"
-                          >
-                            <RotateCcw size={10} />
-                            Restore
-                          </button>
-                          <button
-                            onClick={() => handleDeleteVersion(version._id)}
-                            className="flex items-center justify-center gap-1 rounded-md bg-red-500 px-3 py-1.5 text-[10px] font-semibold text-white hover:bg-red-600"
-                            title="Delete version"
-                          >
-                            <Trash2 size={10} />
-                          </button>
-                        </div>
+                        {/* Restore + Delete (editors and owners only) */}
+                        {canEdit && (
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => handleRestoreVersion(version._id)}
+                              className="flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-600 py-1.5 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <RotateCcw size={10} />
+                              Restore
+                            </button>
+                            <button
+                              onClick={() => handleDeleteVersion(version._id)}
+                              className="flex items-center justify-center gap-1 rounded-md bg-red-500 px-3 py-1.5 text-[10px] font-semibold text-white hover:bg-red-600"
+                              title="Delete version"
+                            >
+                              <Trash2 size={10} />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -586,37 +703,46 @@ export default function DocumentEditor() {
                 </button>
               </div>
 
-              <div className="border-b border-gray-100 p-3">
-                {savedSelection && (
-                  <div className="mb-2 rounded-md border-l-2 border-violet-400 bg-violet-50 px-2 py-1.5 text-[10px] italic text-gray-600 line-clamp-2">
-                    "{savedSelection.text.slice(0, 80)}"
-                    {savedSelection.text.length > 80 ? "..." : ""}
-                  </div>
-                )}
+              {canEdit ? (
+                <div className="border-b border-gray-100 p-3">
+                  {savedSelection && (
+                    <div className="mb-2 rounded-md border-l-2 border-violet-400 bg-violet-50 px-2 py-1.5 text-[10px] italic text-gray-600 line-clamp-2">
+                      "{savedSelection.text.slice(0, 80)}"
+                      {savedSelection.text.length > 80 ? "..." : ""}
+                    </div>
+                  )}
 
-                <textarea
-                  value={newCommentText}
-                  onChange={(e) => setNewCommentText(e.target.value)}
-                  placeholder="Write your comment..."
-                  className="w-full rounded-lg border border-gray-200 p-2 text-xs resize-none outline-none focus:border-violet-400 focus:ring-1 focus:ring-violet-500/20"
-                  rows={3}
-                />
-                <button
-                  onClick={handleAddComment}
-                  className="mt-2 w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white hover:bg-violet-700"
-                >
-                  Add Comment
-                </button>
-              </div>
+                  <textarea
+                    value={newCommentText}
+                    onChange={(e) => setNewCommentText(e.target.value)}
+                    placeholder="Write your comment..."
+                    className="w-full rounded-lg border border-gray-200 p-2 text-xs resize-none outline-none focus:border-violet-400 focus:ring-1 focus:ring-violet-500/20"
+                    rows={3}
+                  />
+                  <button
+                    onClick={handleAddComment}
+                    className="mt-2 w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white hover:bg-violet-700"
+                  >
+                    Add Comment
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 border-b border-gray-100 bg-amber-50/60 p-3 text-[11px] font-medium text-amber-700">
+                  <Eye size={13} className="shrink-0" />
+                  View-only access: you can read comments but not add them.
+                </div>
+              )}
 
               <div className="flex-1 overflow-y-auto">
                 {comments.length === 0 ? (
                   <div className="p-6 text-center">
                     <MessageSquare size={32} className="mx-auto mb-3 text-gray-300" />
                     <p className="text-xs text-gray-500">No comments yet</p>
-                    <p className="mt-1 text-[10px] text-gray-400">
-                      Select text in the editor to start a discussion
-                    </p>
+                    {canEdit && (
+                      <p className="mt-1 text-[10px] text-gray-400">
+                        Select text in the editor to start a discussion
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-3 p-3">
@@ -657,28 +783,30 @@ export default function DocumentEditor() {
                           </div>
                         )}
 
-                        <div className="mt-2 flex items-center gap-2">
-                          {!comment.resolved && (
+                        {canEdit && (
+                          <div className="mt-2 flex items-center gap-2">
+                            {!comment.resolved && (
+                              <button
+                                onClick={() => handleResolveComment(comment._id, true)}
+                                className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 hover:underline"
+                              >
+                                <Check size={10} /> Resolve
+                              </button>
+                            )}
                             <button
-                              onClick={() => handleResolveComment(comment._id, true)}
-                              className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 hover:underline"
+                              onClick={() => setActiveReplyId(comment._id)}
+                              className="text-[10px] font-semibold text-violet-600 hover:underline"
                             >
-                              <Check size={10} /> Resolve
+                              Reply
                             </button>
-                          )}
-                          <button
-                            onClick={() => setActiveReplyId(comment._id)}
-                            className="text-[10px] font-semibold text-violet-600 hover:underline"
-                          >
-                            Reply
-                          </button>
-                          <button
-                            onClick={() => handleDeleteComment(comment._id)}
-                            className="ml-auto flex items-center gap-1 text-[10px] font-semibold text-red-500 hover:underline"
-                          >
-                            <Trash2 size={10} /> Delete
-                          </button>
-                        </div>
+                            <button
+                              onClick={() => handleDeleteComment(comment._id)}
+                              className="ml-auto flex items-center gap-1 text-[10px] font-semibold text-red-500 hover:underline"
+                            >
+                              <Trash2 size={10} /> Delete
+                            </button>
+                          </div>
+                        )}
 
                         {activeReplyId === comment._id && (
                           <div className="mt-2 flex gap-1">
@@ -707,6 +835,13 @@ export default function DocumentEditor() {
           )}
         </AnimatePresence>
       </div>
+
+      <ShareModal
+        documentId={id}
+        isOpen={showShare}
+        onClose={() => setShowShare(false)}
+        onLeft={() => navigate("/documents")}
+      />
     </div>
   );
 }

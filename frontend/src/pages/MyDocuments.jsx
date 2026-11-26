@@ -4,6 +4,8 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Plus, FileText, Presentation, FileSpreadsheet, Star, Trash2, Loader2, LayoutGrid, List, Sparkles, ArrowLeft, FolderKanban } from "lucide-react";
 import API from "../api/axios";
+import RoleBadge from "../components/RoleBadge";
+import { canFavorite, canTrash } from "../utils/roles";
 
 export default function MyDocuments() {
   const [docs, setDocs] = useState([]);
@@ -19,6 +21,13 @@ export default function MyDocuments() {
   const [searchParams] = useSearchParams();
   const workspaceId = searchParams.get("workspace");
   const navigate = useNavigate();
+
+  // Inside a workspace, only editors may create documents (viewers just browse)
+  const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+  const myWorkspaceRole = activeWorkspace?.members?.find(
+    (m) => (m.user?._id || m.user) === currentUser.id
+  )?.role;
+  const canCreate = !workspaceId || myWorkspaceRole === "editor";
 
   const fetchDocs = async () => {
     try {
@@ -74,11 +83,13 @@ export default function MyDocuments() {
     }
   };
 
-  const handleToggleFavorite = async (e, id, currentFav) => {
+  const handleToggleFavorite = async (e, doc) => {
     e.stopPropagation();
     try {
-      const res = await API.patch(`/documents/${id}`, { isFavorite: !currentFav });
-      setDocs(docs.map((d) => (d._id === id ? res.data : d)));
+      const res = await API.patch(`/documents/${doc._id}`, { isFavorite: !doc.isFavorite });
+      // The PATCH response has raw ids, so keep the populated owner/workspace from the list
+      const updated = { ...res.data, owner: doc.owner, workspaceId: doc.workspaceId };
+      setDocs(docs.map((d) => (d._id === doc._id ? updated : d)));
     } catch (error) {
       console.error(error);
     }
@@ -127,15 +138,23 @@ export default function MyDocuments() {
               : "Manage your documents, reports, and decks."}
           </p>
         </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:-translate-y-0.5 hover:bg-violet-700"
-        >
-          <Plus size={16} /> Create New
-        </button>
+        {canCreate && (
+          <button
+            onClick={() => setShowModal(true)}
+            className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:-translate-y-0.5 hover:bg-violet-700"
+          >
+            <Plus size={16} /> Create New
+          </button>
+        )}
       </div>
 
-      {activeWorkspace && (
+      {activeWorkspace && !canCreate && (
+        <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800">
+          You have view-only access to this workspace, so you can open its documents but not create new ones.
+        </div>
+      )}
+
+      {activeWorkspace && canCreate && (
         <div className="mb-6 flex items-center gap-3 rounded-2xl border border-violet-200 bg-violet-50 p-4">
           <div className={`flex h-10 w-10 items-center justify-center rounded-lg bg-gradient-to-r ${activeWorkspace.color}`}>
             <FileText size={18} className="text-white" />
@@ -214,12 +233,14 @@ export default function MyDocuments() {
               ? "This workspace has no documents yet. Create your first one!"
               : "You haven't created any documents yet. Start writing!"}
           </p>
-          <button
-            onClick={() => setShowModal(true)}
-            className="flex items-center gap-2 rounded-xl bg-violet-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:bg-violet-700"
-          >
-            <Plus size={16} /> Create Document
-          </button>
+          {canCreate && (
+            <button
+              onClick={() => setShowModal(true)}
+              className="flex items-center gap-2 rounded-xl bg-violet-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:bg-violet-700"
+            >
+              <Plus size={16} /> Create Document
+            </button>
+          )}
         </div>
       )}
 
@@ -260,12 +281,14 @@ export default function MyDocuments() {
                         {new Date(doc.updatedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                       </p>
                     </div>
-                    <button
-                      onClick={(e) => handleToggleFavorite(e, doc._id, doc.isFavorite)}
-                      className={`rounded-full p-1.5 transition ${doc.isFavorite ? "text-amber-400 hover:bg-amber-50" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:bg-gray-100 hover:text-gray-500"}`}
-                    >
-                      <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
-                    </button>
+                    {canFavorite(doc) && (
+                      <button
+                        onClick={(e) => handleToggleFavorite(e, doc)}
+                        className={`rounded-full p-1.5 transition ${doc.isFavorite ? "text-amber-400 hover:bg-amber-50" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:bg-gray-100 hover:text-gray-500"}`}
+                      >
+                        <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
+                      </button>
+                    )}
                   </div>
 
                   <div className="mt-4 flex items-center justify-between border-t border-gray-50 pt-3">
@@ -273,6 +296,7 @@ export default function MyDocuments() {
                       <span className="rounded-md bg-gray-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">
                         {doc.type}
                       </span>
+                      <RoleBadge role={doc.myRole} />
                       {/* WORKSPACE BADGE — FIXED with Tailwind gradient */}
                       {doc.workspaceId && doc.workspaceId.name && (
                         <span
@@ -284,9 +308,11 @@ export default function MyDocuments() {
                         </span>
                       )}
                     </div>
-                    <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-md p-1.5 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
-                      <Trash2 size={16} />
-                    </button>
+                    {canTrash(doc) && (
+                      <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-md p-1.5 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
+                        <Trash2 size={16} />
+                      </button>
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -330,12 +356,17 @@ export default function MyDocuments() {
                     </span>
                   )}
                   <span className="hidden rounded-md bg-gray-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-500 sm:inline-block">{doc.type}</span>
-                  <button onClick={(e) => handleToggleFavorite(e, doc._id, doc.isFavorite)} className={`rounded-full p-2 transition ${doc.isFavorite ? "text-amber-400" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:text-amber-400"}`}>
-                    <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
-                  </button>
-                  <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-full p-2 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
-                    <Trash2 size={16} />
-                  </button>
+                  <RoleBadge role={doc.myRole} className="hidden sm:inline-block" />
+                  {canFavorite(doc) && (
+                    <button onClick={(e) => handleToggleFavorite(e, doc)} className={`rounded-full p-2 transition ${doc.isFavorite ? "text-amber-400" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:text-amber-400"}`}>
+                      <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
+                    </button>
+                  )}
+                  {canTrash(doc) && (
+                    <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-full p-2 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
+                      <Trash2 size={16} />
+                    </button>
+                  )}
                 </div>
               </motion.div>
             ))}
