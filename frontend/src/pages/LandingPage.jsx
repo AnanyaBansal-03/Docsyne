@@ -1,5 +1,6 @@
 // src/pages/LandingPage.jsx
 import { useEffect, useRef, useState } from "react";
+import Avatar, { useCurrentUser } from "../components/Avatar";
 import { Link, useNavigate } from "react-router-dom";
 import { motion, useInView, AnimatePresence } from "framer-motion";
 
@@ -54,6 +55,11 @@ export default function LandingPage() {
   const [online, setOnline] = useState(3);
   const [toast, setToast] = useState(null);
   const navigate = useNavigate();
+  // Already signed in (and never logged out): the buttons go straight to the dashboard
+  const loggedIn = !!localStorage.getItem("token");
+  const me = useCurrentUser();
+  const goLogin = () => navigate(loggedIn ? "/dashboard" : "/login");
+  const goSignup = () => navigate(loggedIn ? "/dashboard" : "/signup");
 
   useEffect(() => {
     let i = 0;
@@ -110,10 +116,15 @@ export default function LandingPage() {
           </div>
 
           <div className="flex items-center gap-2 md:gap-4">
-            <button onClick={() => navigate("/login")} className="hidden text-sm font-semibold text-gray-700 transition hover:text-violet-600 sm:block px-3 py-2">
-              Login
+            <button onClick={() => goLogin()} className="hidden text-sm font-semibold text-gray-700 transition hover:text-violet-600 sm:block px-3 py-2">
+              {loggedIn ? "Dashboard" : "Login"}
             </button>
-            <motion.button onClick={() => navigate("/signup")} whileHover={{ scale: 1.03, y: -1 }} whileTap={{ scale: 0.97 }} className="group relative overflow-hidden rounded-xl bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-gray-900/20">
+            {loggedIn && (
+              <button onClick={goLogin} title={`Signed in as ${me.name || "you"}`} aria-label="Open dashboard" className="rounded-full">
+                <Avatar user={me} size={36} ring />
+              </button>
+            )}
+            <motion.button onClick={() => goSignup()} whileHover={{ scale: 1.03, y: -1 }} whileTap={{ scale: 0.97 }} className="group relative overflow-hidden rounded-xl bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-gray-900/20">
               <span className="relative z-10 flex items-center gap-2">Get Started<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="transition-transform group-hover:translate-x-0.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg></span>
               <span className="absolute inset-0 -z-10 bg-gradient-to-r from-violet-600 to-fuchsia-600 opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
             </motion.button>
@@ -132,7 +143,7 @@ export default function LandingPage() {
           </h1>
           <p className="mt-6 max-w-xl text-base leading-8 text-gray-600 sm:text-lg">Create documents, reports, and presentations. Collaborate in real time and bring every project into one beautiful workspace.</p>
           <div className="mt-8 flex flex-col gap-4 sm:flex-row">
-            <motion.button onClick={() => navigate("/signup")} whileHover={{ y: -3 }} className="group relative overflow-hidden rounded-lg bg-violet-600 px-7 py-4 font-semibold text-white shadow-xl shadow-violet-600/30">
+            <motion.button onClick={() => goSignup()} whileHover={{ y: -3 }} className="group relative overflow-hidden rounded-lg bg-violet-600 px-7 py-4 font-semibold text-white shadow-xl shadow-violet-600/30">
               <span className="relative z-10">Start Creating →</span>
               <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-fuchsia-500 to-violet-700 transition-transform duration-500 group-hover:translate-x-0" />
             </motion.button>
@@ -555,7 +566,7 @@ export default function LandingPage() {
             <p className="mx-auto mt-4 max-w-lg text-gray-600 font-medium">
               Set up a workspace in under a minute and bring your team along.
             </p>
-            <button onClick={() => navigate("/signup")} className="mt-8 inline-block rounded-xl bg-violet-600 px-7 py-3.5 text-sm font-bold text-white shadow-xl shadow-violet-600/30 transition-transform hover:scale-[1.03] hover:bg-violet-700">
+            <button onClick={() => goSignup()} className="mt-8 inline-block rounded-xl bg-violet-600 px-7 py-3.5 text-sm font-bold text-white shadow-xl shadow-violet-600/30 transition-transform hover:scale-[1.03] hover:bg-violet-700">
               Create Your Workspace
             </button>
           </div>

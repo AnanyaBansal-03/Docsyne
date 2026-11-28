@@ -1,9 +1,12 @@
 // src/pages/MyDocuments.jsx
 import { useState, useEffect } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Plus, FileText, Presentation, FileSpreadsheet, Star, Trash2, Loader2, LayoutGrid, List, Sparkles, ArrowLeft, FolderKanban } from "lucide-react";
 import API from "../api/axios";
+import RoleBadge from "../components/RoleBadge";
+import { canFavorite, canTrash } from "../utils/roles";
+import { Thumbnail } from "../components/TemplatePreview";
 
 export default function MyDocuments() {
   const [docs, setDocs] = useState([]);
@@ -14,11 +17,31 @@ export default function MyDocuments() {
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState("document");
   const [creating, setCreating] = useState(false);
+  const [templates, setTemplates] = useState([]); // starter templates, loaded when the dialog first opens
+  const [chosen, setChosen] = useState("blank"); // "blank" or a template id
   const [activeWorkspace, setActiveWorkspace] = useState(null);
 
   const [searchParams] = useSearchParams();
   const workspaceId = searchParams.get("workspace");
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // The "New" button in the top bar and the dashboard cards open the create dialog directly
+  useEffect(() => {
+    if (location.state?.openCreate) {
+      if (location.state.type) setNewType(location.state.type);
+      setShowModal(true);
+      navigate(location.pathname + location.search, { replace: true, state: null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Inside a workspace, only editors may create documents (viewers just browse)
+  const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+  const myWorkspaceRole = activeWorkspace?.members?.find(
+    (m) => (m.user?._id || m.user) === currentUser.id
+  )?.role;
+  const canCreate = !workspaceId || myWorkspaceRole === "editor";
 
   const fetchDocs = async () => {
     try {
@@ -49,15 +72,30 @@ export default function MyDocuments() {
     fetchWorkspace();
   }, [workspaceId]);
 
+  useEffect(() => {
+    if (!showModal || templates.length > 0) return;
+    API.get("/documents/templates").then((res) => setTemplates(res.data)).catch(() => {}); // without them, Blank still works
+  }, [showModal, templates.length]);
+
+  // The templates that fit the chosen format (2 per format)
+  const typeTemplates = templates.filter((t) => t.type === newType);
+  const chosenTemplate = typeTemplates.find((t) => t.id === chosen) || null;
+
   const handleCreate = async (e) => {
     e.preventDefault();
     setCreating(true);
     try {
-      const res = await API.post("/documents", {
-        title: newTitle || "Untitled Document",
-        type: newType,
-        workspaceId: workspaceId || null,
-      });
+      const res = chosenTemplate
+        ? await API.post("/documents/template", {
+            templateId: chosenTemplate.id,
+            title: newTitle.trim() || chosenTemplate.title,
+            workspaceId: workspaceId || null,
+          })
+        : await API.post("/documents", {
+            title: newTitle.trim() || "Untitled Document",
+            type: newType,
+            workspaceId: workspaceId || null,
+          });
       setDocs([res.data, ...docs]);
       setShowModal(false);
       setNewTitle("");
@@ -74,11 +112,13 @@ export default function MyDocuments() {
     }
   };
 
-  const handleToggleFavorite = async (e, id, currentFav) => {
+  const handleToggleFavorite = async (e, doc) => {
     e.stopPropagation();
     try {
-      const res = await API.patch(`/documents/${id}`, { isFavorite: !currentFav });
-      setDocs(docs.map((d) => (d._id === id ? res.data : d)));
+      const res = await API.patch(`/documents/${doc._id}`, { isFavorite: !doc.isFavorite });
+      // The PATCH response has raw ids, so keep the populated owner/workspace from the list
+      const updated = { ...res.data, owner: doc.owner, workspaceId: doc.workspaceId };
+      setDocs(docs.map((d) => (d._id === doc._id ? updated : d)));
     } catch (error) {
       console.error(error);
     }
@@ -127,15 +167,23 @@ export default function MyDocuments() {
               : "Manage your documents, reports, and decks."}
           </p>
         </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:-translate-y-0.5 hover:bg-violet-700"
-        >
-          <Plus size={16} /> Create New
-        </button>
+        {canCreate && (
+          <button
+            onClick={() => setShowModal(true)}
+            className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:-translate-y-0.5 hover:bg-violet-700"
+          >
+            <Plus size={16} /> Create New
+          </button>
+        )}
       </div>
 
-      {activeWorkspace && (
+      {activeWorkspace && !canCreate && (
+        <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800">
+          You have view-only access to this workspace, so you can open its documents but not create new ones.
+        </div>
+      )}
+
+      {activeWorkspace && canCreate && (
         <div className="mb-6 flex items-center gap-3 rounded-2xl border border-violet-200 bg-violet-50 p-4">
           <div className={`flex h-10 w-10 items-center justify-center rounded-lg bg-gradient-to-r ${activeWorkspace.color}`}>
             <FileText size={18} className="text-white" />
@@ -214,12 +262,14 @@ export default function MyDocuments() {
               ? "This workspace has no documents yet. Create your first one!"
               : "You haven't created any documents yet. Start writing!"}
           </p>
-          <button
-            onClick={() => setShowModal(true)}
-            className="flex items-center gap-2 rounded-xl bg-violet-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:bg-violet-700"
-          >
-            <Plus size={16} /> Create Document
-          </button>
+          {canCreate && (
+            <button
+              onClick={() => setShowModal(true)}
+              className="flex items-center gap-2 rounded-xl bg-violet-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:bg-violet-700"
+            >
+              <Plus size={16} /> Create Document
+            </button>
+          )}
         </div>
       )}
 
@@ -260,12 +310,14 @@ export default function MyDocuments() {
                         {new Date(doc.updatedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                       </p>
                     </div>
-                    <button
-                      onClick={(e) => handleToggleFavorite(e, doc._id, doc.isFavorite)}
-                      className={`rounded-full p-1.5 transition ${doc.isFavorite ? "text-amber-400 hover:bg-amber-50" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:bg-gray-100 hover:text-gray-500"}`}
-                    >
-                      <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
-                    </button>
+                    {canFavorite(doc) && (
+                      <button
+                        onClick={(e) => handleToggleFavorite(e, doc)}
+                        className={`rounded-full p-1.5 transition ${doc.isFavorite ? "text-amber-400 hover:bg-amber-50" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:bg-gray-100 hover:text-gray-500"}`}
+                      >
+                        <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
+                      </button>
+                    )}
                   </div>
 
                   <div className="mt-4 flex items-center justify-between border-t border-gray-50 pt-3">
@@ -273,6 +325,7 @@ export default function MyDocuments() {
                       <span className="rounded-md bg-gray-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">
                         {doc.type}
                       </span>
+                      <RoleBadge role={doc.myRole} />
                       {/* WORKSPACE BADGE — FIXED with Tailwind gradient */}
                       {doc.workspaceId && doc.workspaceId.name && (
                         <span
@@ -284,9 +337,11 @@ export default function MyDocuments() {
                         </span>
                       )}
                     </div>
-                    <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-md p-1.5 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
-                      <Trash2 size={16} />
-                    </button>
+                    {canTrash(doc) && (
+                      <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-md p-1.5 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
+                        <Trash2 size={16} />
+                      </button>
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -330,12 +385,17 @@ export default function MyDocuments() {
                     </span>
                   )}
                   <span className="hidden rounded-md bg-gray-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-500 sm:inline-block">{doc.type}</span>
-                  <button onClick={(e) => handleToggleFavorite(e, doc._id, doc.isFavorite)} className={`rounded-full p-2 transition ${doc.isFavorite ? "text-amber-400" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:text-amber-400"}`}>
-                    <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
-                  </button>
-                  <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-full p-2 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
-                    <Trash2 size={16} />
-                  </button>
+                  <RoleBadge role={doc.myRole} className="hidden sm:inline-block" />
+                  {canFavorite(doc) && (
+                    <button onClick={(e) => handleToggleFavorite(e, doc)} className={`rounded-full p-2 transition ${doc.isFavorite ? "text-amber-400" : "text-gray-300 opacity-0 group-hover:opacity-100 hover:text-amber-400"}`}>
+                      <Star size={16} fill={doc.isFavorite ? "currentColor" : "none"} />
+                    </button>
+                  )}
+                  {canTrash(doc) && (
+                    <button onClick={(e) => handleTrash(e, doc._id)} className="rounded-full p-2 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100">
+                      <Trash2 size={16} />
+                    </button>
+                  )}
                 </div>
               </motion.div>
             ))}
@@ -358,7 +418,7 @@ export default function MyDocuments() {
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.95, y: 20 }}
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-white/80 bg-white/95 p-8 shadow-2xl backdrop-blur-2xl"
+              className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-white/80 bg-white/95 p-8 shadow-2xl backdrop-blur-2xl"
             >
               <div className="pointer-events-none absolute inset-0 -z-10">
                 <div className="absolute -top-32 -left-32 h-80 w-80 rounded-full bg-violet-300/20 blur-3xl" />
@@ -380,10 +440,9 @@ export default function MyDocuments() {
 
               <form onSubmit={handleCreate} className="space-y-6">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">Document Title</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">Title <span className="font-normal text-gray-400">(optional)</span></label>
                   <input
                     type="text"
-                    required
                     autoFocus
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
@@ -402,7 +461,7 @@ export default function MyDocuments() {
                       <button
                         key={t.id}
                         type="button"
-                        onClick={() => setNewType(t.id)}
+                        onClick={() => { setNewType(t.id); setChosen("blank"); }}
                         className={`flex flex-col items-center gap-2 rounded-2xl border-2 p-4 text-sm font-bold transition ${
                           newType === t.id
                             ? `${t.border} ${t.bg} ${t.color} shadow-sm`
@@ -411,6 +470,44 @@ export default function MyDocuments() {
                       >
                         <t.icon size={22} />
                         {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">Start from</label>
+                  <div className="grid grid-cols-3 gap-3">
+                    <button
+                      type="button"
+                      aria-label="Start from blank"
+                      onClick={() => setChosen("blank")}
+                      className={`flex flex-col overflow-hidden rounded-2xl border-2 text-left transition ${
+                        chosen === "blank" ? "border-violet-500 ring-4 ring-violet-500/10" : "border-gray-100 hover:border-gray-300"
+                      }`}
+                    >
+                      <div className="flex h-24 items-center justify-center bg-gray-50 text-gray-300">
+                        <Plus size={28} />
+                      </div>
+                      <div className="p-2.5">
+                        <p className="text-xs font-bold text-gray-900">Blank</p>
+                        <p className="text-[10px] text-gray-500">Start from scratch</p>
+                      </div>
+                    </button>
+                    {typeTemplates.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        aria-label={`Start from template: ${t.title}`}
+                        onClick={() => setChosen(t.id)}
+                        className={`flex flex-col overflow-hidden rounded-2xl border-2 text-left transition ${
+                          chosen === t.id ? "border-violet-500 ring-4 ring-violet-500/10" : "border-gray-100 hover:border-gray-300"
+                        }`}
+                      >
+                        <div className="h-24"><Thumbnail t={t} /></div>
+                        <div className="p-2.5">
+                          <p className="truncate text-xs font-bold text-gray-900">{t.title}</p>
+                          <p className="line-clamp-2 text-[10px] text-gray-500">{t.desc}</p>
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -428,7 +525,7 @@ export default function MyDocuments() {
                     disabled={creating}
                     className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-violet-600 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition-colors hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-70"
                   >
-                    {creating ? <Loader2 size={16} className="animate-spin" /> : "Create Document"}
+                    {creating ? <Loader2 size={16} className="animate-spin" /> : chosenTemplate ? "Use template" : "Create Document"}
                   </button>
                 </div>
               </form>

@@ -42,3 +42,54 @@ body {
   flex-direction: column;
   text-align: left;
 }
+
+/* ---------- Document content: tables, checklists (editor + template previews) ---------- */
+.docx-body table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 1em 0; overflow: hidden; }
+.docx-body th, .docx-body td { border: 1px solid #d1d5db; padding: 0.4rem 0.65rem; vertical-align: top; position: relative; min-width: 1em; }
+.docx-body th { background: #f3f4f6; font-weight: 700; text-align: left; }
+.docx-body td > p, .docx-body th > p { margin: 0; }
+.docx-body .selectedCell::after { content: ""; position: absolute; inset: 0; background: rgba(124, 58, 237, 0.12); pointer-events: none; }
+.docx-body ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+.docx-body ul[data-type="taskList"] > li { display: flex; align-items: flex-start; gap: 0.6rem; }
+.docx-body ul[data-type="taskList"] > li > label { margin-top: 0.25rem; user-select: none; }
+.docx-body ul[data-type="taskList"] > li > div { flex: 1; }
+.docx-body ul[data-type="taskList"] > li > div > p { margin: 0; }
+.docx-body ul[data-type="taskList"] > li[data-checked="true"] > div { color: #9ca3af; text-decoration: line-through; }
+.docx-body input[type="checkbox"] { accent-color: #7c3aed; width: 1rem; height: 1rem; cursor: pointer; }
+.docx-body hr { margin: 1.5em 0; }
+.docx-body li > p { margin: 0.25em 0; }
+
+/* Live cursors of the other people editing (Yjs collaboration caret) */
+.collaboration-carets__caret {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 2px solid;
+  border-right: 0;
+  pointer-events: none;
+  word-break: normal;
+}
+.collaboration-carets__label {
+  position: absolute;
+  top: -1.55em;
+  left: -2px;
+  padding: 1px 6px;
+  border-radius: 6px 6px 6px 0;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+}
+.collaboration-carets__selection {
+  border-radius: 2px;
+}
+
+/* Printing a document: only the page itself */
+@media print {
+  html, body, #root { background: #fff !important; height: auto !important; }
+  .editor-page { max-width: none !important; }
+  @page { margin: 18mm; }
+}

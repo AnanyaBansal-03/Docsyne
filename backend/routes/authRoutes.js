@@ -7,12 +7,16 @@ const {
   getMe,
   getMyNotifications,
   markNotificationsRead,
+  updateProfile,
+  changePassword,
 } = require("../controllers/authController");
 const { protect } = require("../middleware/authMiddleware");
 
 router.post("/signup", signup);
 router.post("/login", login);
 router.get("/me", protect, getMe);
+router.patch("/me", protect, updateProfile);
+router.patch("/me/password", protect, changePassword);
 
 // 🆕 Notification routes
 router.get("/me/notifications", protect, getMyNotifications);

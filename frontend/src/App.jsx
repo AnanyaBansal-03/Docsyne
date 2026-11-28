@@ -15,10 +15,17 @@ import DocumentEditor from "./pages/DocumentEditor";
 import PresentationEditor from "./pages/PresentationEditor";
 import SharedWithMe from "./pages/SharedWithMe";     // ← NEW
 import Favorites from "./pages/Favorites";           // ← NEW
+import Settings from "./pages/Settings";
 
 function ProtectedRoute({ children }) {
   const token = localStorage.getItem("token");
   if (!token) return <Navigate to="/login" replace />;
+  return children;
+}
+
+// Login / signup pages are pointless when already signed in
+function PublicOnly({ children }) {
+  if (localStorage.getItem("token")) return <Navigate to="/dashboard" replace />;
   return children;
 }
 
@@ -28,10 +35,14 @@ export default function App() {
       <Routes>
         {/* Public */}
         <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/signup" element={<Signup />} />
+        <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
+        <Route path="/signup" element={<PublicOnly><Signup /></PublicOnly>} />
 
         {/* Protected — ALL inside DashboardLayout */}
+        {/* Editors use the whole screen (no sidebar) */}
+        <Route path="/doc/:id" element={<ProtectedRoute><DocumentEditor /></ProtectedRoute>} />
+        <Route path="/presentation/:id" element={<ProtectedRoute><PresentationEditor /></ProtectedRoute>} />
+
         <Route
           element={
             <ProtectedRoute>
@@ -44,10 +55,9 @@ export default function App() {
           <Route path="/workspace/:id" element={<WorkspaceDetail />} />
           <Route path="/documents" element={<MyDocuments />} />
           <Route path="/templates" element={<Templates />} />
-          <Route path="/doc/:id" element={<DocumentEditor />} />
-          <Route path="/presentation/:id" element={<PresentationEditor />} />
           <Route path="/shared" element={<SharedWithMe />} />        {/* ✅ INSIDE */}
-          <Route path="/favorites" element={<Favorites />} />        {/* ✅ INSIDE */}
+          <Route path="/favorites" element={<Favorites />} />
+          <Route path="/settings" element={<Settings />} />        {/* ✅ INSIDE */}
         </Route>
       </Routes>
     </BrowserRouter>

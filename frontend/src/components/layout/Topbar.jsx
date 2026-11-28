@@ -1,15 +1,14 @@
 // src/components/layout/Topbar.jsx
 import { useState, useEffect, useRef } from "react";
-import { Search, Bell, Check } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Bell, Check } from "lucide-react";
 import API from "../../api/axios";
 import { connectSocket } from "../../api/socket";
+import SearchBox from "./SearchBox";
+import Avatar from "../Avatar";
 
 export default function Topbar() {
-  const user = JSON.parse(localStorage.getItem("user") || "{}");
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const [search, setSearch] = useState(searchParams.get("search") || "");
+  const readUser = () => JSON.parse(localStorage.getItem("user") || "{}");
+  const [user, setUser] = useState(readUser);
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const dropdownRef = useRef(null);
@@ -51,17 +50,12 @@ export default function Topbar() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleSearchChange = (e) => {
-    const value = e.target.value;
-    setSearch(value);
-    if (window.location.pathname === "/dashboard") {
-      if (value.trim()) navigate(`/dashboard?search=${encodeURIComponent(value)}`);
-      else navigate("/dashboard");
-    } else {
-      if (value.trim()) navigate(`/documents?search=${encodeURIComponent(value)}`);
-      else navigate("/documents");
-    }
-  };
+  // Settings page tells us when the name changed
+  useEffect(() => {
+    const onUserUpdated = () => setUser(readUser());
+    window.addEventListener("user-updated", onUserUpdated);
+    return () => window.removeEventListener("user-updated", onUserUpdated);
+  }, []);
 
   const handleMarkAllRead = async () => {
     try {
@@ -76,16 +70,7 @@ export default function Topbar() {
 
   return (
     <header className="relative z-50 flex h-16 shrink-0 items-center justify-between rounded-2xl border border-white/60 bg-white/60 px-6 shadow-sm backdrop-blur-xl">
-      <div className="relative w-96 max-w-full">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-        <input
-          type="text"
-          value={search}
-          onChange={handleSearchChange}
-          placeholder="Search documents..."
-          className="w-full rounded-xl border border-gray-200/60 bg-white/50 py-2 pl-9 pr-4 text-sm outline-none transition focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-500/10"
-        />
-      </div>
+      <SearchBox />
 
       <div className="flex items-center gap-4">
         <div className="relative" ref={dropdownRef}>
@@ -136,9 +121,7 @@ export default function Topbar() {
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-500 text-sm font-bold text-white shadow-sm">
-            {user.name ? user.name[0].toUpperCase() : "U"}
-          </div>
+          <Avatar user={user} size={36} />
           <div className="hidden flex-col md:flex">
             <span className="text-sm font-semibold text-gray-800">{user.name || "User"}</span>
             <span className="text-[11px] text-gray-500">{user.email || "user@example.com"}</span>

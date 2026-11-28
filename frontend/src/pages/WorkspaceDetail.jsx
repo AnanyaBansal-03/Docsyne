@@ -4,6 +4,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, Plus, Users, FileText, Presentation, FileSpreadsheet, Loader2, UserPlus, Mail, X, Trash2 } from "lucide-react";
 import API from "../api/axios";
+import ActivityPanel from "../components/ActivityPanel";
 
 export default function WorkspaceDetail() {
   const { id } = useParams();
@@ -215,6 +216,14 @@ export default function WorkspaceDetail() {
             ))}
           </div>
         )}
+      </div>
+
+      {/* Activity */}
+      <div className="mt-10">
+        <h2 className="mb-4 text-sm font-bold text-gray-900">Recent activity</h2>
+        <div className="max-h-[520px] overflow-y-auto rounded-2xl border border-gray-200 bg-white">
+          <ActivityPanel scope="workspace" id={id} />
+        </div>
       </div>
 
       {/* Invite Modal */}

@@ -1,15 +1,32 @@
 // src/pages/Dashboard.jsx
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { Plus, FileText, Presentation, FileSpreadsheet, ArrowRight, Loader2, FolderKanban } from "lucide-react";
+import { Plus, FileText, Presentation, ClipboardList, Loader2, FolderOpen, Users, Star, LayoutGrid, List } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import API from "../api/axios";
+import FileCard, { TYPE_STYLE, openPath, sharingLabel } from "../components/FileCard";
+import { timeAgo } from "../utils/timeAgo";
+
+const FILTERS = [
+  { id: "all", label: "All" },
+  { id: "document", label: "Documents" },
+  { id: "report", label: "Reports" },
+  { id: "presentation", label: "Presentations" },
+];
+
+const CREATE = [
+  { type: "document", icon: FileText, title: "New document", desc: "Notes, docs and write-ups", tile: "bg-blue-50 text-blue-600" },
+  { type: "report", icon: ClipboardList, title: "New report", desc: "Project and academic reports", tile: "bg-pink-50 text-pink-500" },
+  { type: "presentation", icon: Presentation, title: "New presentation", desc: "Slides and pitch decks", tile: "bg-sky-50 text-sky-600" },
+];
 
 export default function Dashboard() {
   const user = JSON.parse(localStorage.getItem("user") || "{}");
   const navigate = useNavigate();
-  const [recentDocs, setRecentDocs] = useState([]);
+  const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState("all");
+  const [view, setView] = useState("grid");
   const [searchParams] = useSearchParams();
   const searchQuery = searchParams.get("search") || "";
 
@@ -17,7 +34,7 @@ export default function Dashboard() {
     const fetchRecent = async () => {
       try {
         const res = await API.get("/documents");
-        setRecentDocs(res.data.slice(0, 10));
+        setDocs(res.data);
       } catch (error) {
         console.error("Failed to load recent docs", error);
       } finally {
@@ -38,10 +55,37 @@ export default function Dashboard() {
     weekday: "long", month: "short", day: "numeric",
   });
 
-  // 🆕 Filter by search query
-  const filteredDocs = recentDocs.filter(doc =>
-    doc.title.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const toggleFavorite = async (e, doc) => {
+    e.stopPropagation();
+    try {
+      await API.patch(`/documents/${doc._id}`, { isFavorite: !doc.isFavorite });
+      setDocs((prev) => prev.map((d) => (d._id === doc._id ? { ...d, isFavorite: !d.isFavorite } : d)));
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  const trash = async (e, id) => {
+    e.stopPropagation();
+    if (!window.confirm("Move to trash?")) return;
+    try {
+      await API.patch(`/documents/${id}`, { isTrashed: true });
+      setDocs((prev) => prev.filter((d) => d._id !== id));
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  const stats = [
+    { label: "Total files", value: docs.length, icon: FolderOpen },
+    { label: "Shared with team", value: docs.filter((d) => sharingLabel(d) !== "Only you").length, icon: Users },
+    { label: "Favorites", value: docs.filter((d) => d.isFavorite).length, icon: Star },
+  ];
+
+  const recent = docs
+    .filter((d) => filter === "all" || d.type === filter)
+    .filter((d) => d.title.toLowerCase().includes(searchQuery.toLowerCase()))
+    .slice(0, 9);
 
   return (
     <div className="mx-auto max-w-5xl p-8">
@@ -98,79 +142,117 @@ export default function Dashboard() {
         </div>
       </motion.div>
 
-      {/* Create Cards */}
-      <div className="mb-10 grid grid-cols-1 gap-4 md:grid-cols-3">
-        {[
-          { icon: FileText, title: "Document", desc: "Start from scratch", color: "text-blue-600", bg: "bg-blue-50", border: "hover:border-blue-400" },
-          { icon: FileSpreadsheet, title: "Report", desc: "From a template", color: "text-emerald-600", bg: "bg-emerald-50", border: "hover:border-emerald-400" },
-          { icon: Presentation, title: "Presentation", desc: "Build a deck", color: "text-pink-600", bg: "bg-pink-50", border: "hover:border-pink-400" },
-        ].map((item, i) => {
+      {/* Create cards */}
+      <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-3">
+        {CREATE.map((item) => {
           const Icon = item.icon;
           return (
-            <motion.button key={i} whileHover={{ y: -4 }} onClick={() => navigate("/documents")} className={`group flex items-center gap-4 rounded-2xl border border-gray-200 bg-white p-5 text-left shadow-sm transition-all hover:shadow-xl ${item.border}`}>
-              <div className={`flex h-12 w-12 items-center justify-center rounded-xl ${item.bg} ${item.color} transition group-hover:scale-110`}>
+            <motion.button
+              key={item.type}
+              whileHover={{ y: -2 }}
+              onClick={() => navigate("/documents", { state: { openCreate: true, type: item.type } })}
+              className="flex items-center gap-4 rounded-2xl border border-gray-200 bg-white p-6 text-left shadow-sm transition hover:border-violet-300 hover:shadow-md"
+            >
+              <div className={`flex h-14 w-14 items-center justify-center rounded-xl ${item.tile}`}>
                 <Icon size={24} />
               </div>
               <div>
-                <p className="font-bold text-gray-900">{item.title}</p>
-                <p className="text-xs font-medium text-gray-500">{item.desc}</p>
+                <p className="text-lg font-bold text-gray-900">{item.title}</p>
+                <p className="text-sm text-gray-500">{item.desc}</p>
               </div>
             </motion.button>
           );
         })}
       </div>
 
-      {/* Recent Documents */}
-      <div className="rounded-3xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5">
-          <h2 className="text-base font-bold text-gray-900">
-            {searchQuery ? `Search Results for "${searchQuery}"` : "Recent Documents"}
-          </h2>
-          <button onClick={() => navigate("/documents")} className="text-xs font-bold text-violet-600 hover:text-violet-700 hover:underline">
-            View all
-          </button>
-        </div>
-        <div className="p-3">
-          {loading && (
-            <div className="flex items-center justify-center py-8">
-              <Loader2 className="animate-spin text-violet-600" size={24} />
-            </div>
-          )}
-          {!loading && filteredDocs.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <p className="text-sm text-gray-500">
-                {searchQuery ? `No documents match "${searchQuery}"` : "No documents yet. Create one to get started!"}
-              </p>
-            </div>
-          )}
-          {!loading && filteredDocs.map((doc, i) => (
-            <motion.div key={doc._id} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.05 }} onClick={() => navigate(doc.type === "presentation" ? `/presentation/${doc._id}` : `/doc/${doc._id}`)} className="group flex cursor-pointer items-center justify-between rounded-2xl p-4 transition hover:bg-gray-50">
-              <div className="flex items-center gap-4">
-                <div className={`flex h-10 w-10 items-center justify-center rounded-xl text-lg shadow-sm ${doc.type === "presentation" ? "bg-pink-50 text-pink-500" : doc.type === "report" ? "bg-emerald-50 text-emerald-500" : "bg-blue-50 text-blue-500"}`}>
-                  {doc.type === "presentation" ? "📊" : doc.type === "report" ? "📈" : "📄"}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-sm font-bold text-gray-900 group-hover:text-violet-600 transition">{doc.title}</p>
-                    {doc.workspaceId && doc.workspaceId.name && (
-                      <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold text-white" style={{ background: doc.workspaceId.color || "#7c3aed" }} title={`In workspace: ${doc.workspaceId.name}`}>
-                        <FolderKanban size={9} />
-                        {doc.workspaceId.name}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] font-medium text-gray-500">
-                    Edited {new Date(doc.updatedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                  </p>
-                </div>
+      {/* Stats */}
+      <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-3">
+        {stats.map((s) => {
+          const Icon = s.icon;
+          return (
+            <div key={s.label} className="flex items-center justify-between rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+              <div>
+                <p className="text-sm text-gray-500">{s.label}</p>
+                <p className="mt-1 text-3xl font-extrabold text-gray-900">{s.value}</p>
               </div>
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-50 transition group-hover:bg-violet-100">
-                <ArrowRight size={16} className="text-gray-400 transition group-hover:translate-x-0.5 group-hover:text-violet-600" />
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-50 text-gray-500">
+                <Icon size={22} />
               </div>
-            </motion.div>
-          ))}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Recent files */}
+      <div className="mt-10 flex flex-wrap items-center justify-between gap-4">
+        <h2 className="text-xl font-extrabold text-gray-900">
+          {searchQuery ? `Results for "${searchQuery}"` : "Recent files"}
+        </h2>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 rounded-xl border border-gray-200 bg-white p-1">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                onClick={() => setFilter(f.id)}
+                className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition ${
+                  filter === f.id ? "bg-violet-600 text-white shadow-sm" : "text-gray-500 hover:bg-gray-100"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1 rounded-xl border border-gray-200 bg-white p-1">
+            <button aria-label="Grid view" onClick={() => setView("grid")} className={`rounded-lg p-2 transition ${view === "grid" ? "bg-violet-600 text-white" : "text-gray-400 hover:text-gray-700"}`}>
+              <LayoutGrid size={16} />
+            </button>
+            <button aria-label="List view" onClick={() => setView("list")} className={`rounded-lg p-2 transition ${view === "list" ? "bg-violet-600 text-white" : "text-gray-400 hover:text-gray-700"}`}>
+              <List size={16} />
+            </button>
+          </div>
         </div>
       </div>
+
+      {loading && (
+        <div className="flex justify-center py-16"><Loader2 className="animate-spin text-violet-600" size={28} /></div>
+      )}
+
+      {!loading && recent.length === 0 && (
+        <div className="mt-6 rounded-2xl border-2 border-dashed border-gray-200 bg-white py-14 text-center text-sm text-gray-500">
+          {searchQuery ? `No files match "${searchQuery}"` : "Nothing here yet. Create your first file above."}
+        </div>
+      )}
+
+      {!loading && recent.length > 0 && view === "grid" && (
+        <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+          {recent.map((doc) => (
+            <FileCard key={doc._id} doc={doc} onOpen={(d) => navigate(openPath(d))} onFavorite={toggleFavorite} onTrash={trash} />
+          ))}
+        </div>
+      )}
+
+      {!loading && recent.length > 0 && view === "list" && (
+        <div className="mt-6 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+          {recent.map((doc) => {
+            const style = TYPE_STYLE[doc.type] || TYPE_STYLE.document;
+            const Icon = style.icon;
+            return (
+              <button
+                key={doc._id}
+                onClick={() => navigate(openPath(doc))}
+                className="flex w-full items-center gap-4 border-b border-gray-100 px-5 py-3.5 text-left transition last:border-0 hover:bg-gray-50"
+              >
+                <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${style.tile}`}><Icon size={18} /></div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold text-gray-900">{doc.title}</p>
+                  <p className="text-xs text-gray-500">{style.label} · {timeAgo(doc.updatedAt)}</p>
+                </div>
+                <span className="hidden text-xs text-gray-500 sm:block">{doc.workspaceId?.name || sharingLabel(doc)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

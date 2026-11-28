@@ -7,6 +7,7 @@ const {
   getWorkspaceById,
   inviteMember,
   removeMember,
+  getWorkspaceActivity,
 } = require("../controllers/workspaceController");
 const { protect } = require("../middleware/authMiddleware");
 
@@ -16,6 +17,8 @@ router.route("/")
 
 router.route("/:id")
   .get(protect, getWorkspaceById);
+
+router.get("/:id/activity", protect, getWorkspaceActivity);
 
 router.route("/:id/invite")
   .post(protect, inviteMember);

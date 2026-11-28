@@ -1,21 +1,58 @@
 // src/pages/PresentationEditor.jsx
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { ArrowLeft, Loader2, Plus, Trash2, Palette } from "lucide-react";
+import {
+  Loader2, Plus, Trash2, Share2, Play, Copy, ChevronUp, ChevronDown, ChevronLeft, ChevronRight,
+  ImageIcon, StickyNote, List, X, History, Activity as ActivityIcon,
+} from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import API from "../api/axios";
+import { goBack } from "../utils/goBack";
+import ShareModal from "../components/ShareModal";
+import SlideView from "../components/slides/SlideView";
+import PresentMode from "../components/slides/PresentMode";
+import EditorHeader, { HeaderButton } from "../components/EditorHeader";
+import Avatar, { useCurrentUser } from "../components/Avatar";
+import VersionsPanel from "../components/VersionsPanel";
+import ActivityPanel from "../components/ActivityPanel";
+import { LAYOUTS, THEMES, newSlide, normalizeSlides, toggleBullets } from "../utils/slides";
 
-const BG_COLORS = ["#ffffff", "#f3f4f6", "#fef3c7", "#dcfce7", "#dbeafe", "#fce7f3", "#1e1e1e"];
-const TEXT_COLORS = ["#111827", "#ffffff"];
+const IconButton = ({ title, onClick, disabled, children, danger }) => (
+  <button
+    type="button"
+    title={title}
+    aria-label={title}
+    onClick={onClick}
+    disabled={disabled}
+    className={`rounded-lg p-2 transition disabled:cursor-not-allowed disabled:opacity-30 ${
+      danger ? "text-gray-500 hover:bg-red-50 hover:text-red-500" : "text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+    }`}
+  >
+    {children}
+  </button>
+);
 
 export default function PresentationEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const me = useCurrentUser();
   const [title, setTitle] = useState("");
+  const [isFavorite, setIsFavorite] = useState(false);
+  const [workspace, setWorkspace] = useState(null);
   const [slides, setSlides] = useState([]);
   const [activeSlide, setActiveSlide] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false); // only save after a real change
+  const [showAddMenu, setShowAddMenu] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
+  const [presenting, setPresenting] = useState(false);
+  const [panel, setPanel] = useState(null); // "history" | "activity" | null
+
+  // Sharing / roles: "owner" | "editor" | "viewer"
+  const [myRole, setMyRole] = useState(null);
+  const [showShare, setShowShare] = useState(false);
+  const canEdit = myRole === "owner" || myRole === "editor";
 
   // Fetch document
   useEffect(() => {
@@ -23,11 +60,12 @@ export default function PresentationEditor() {
       try {
         const res = await API.get(`/documents/${id}`);
         setTitle(res.data.title);
-        const slideData = res.data.slides?.length > 0 
-          ? res.data.slides 
-          : [{ id: "1", content: "Welcome to your presentation!", bg: "#ffffff" }];
-        setSlides(slideData);
-      } catch (error) {
+        setIsFavorite(!!res.data.isFavorite);
+        setWorkspace(res.data.workspaceId || null);
+        const loaded = normalizeSlides(res.data.slides);
+        setSlides(loaded.length > 0 ? loaded : [newSlide("title")]);
+        setMyRole(res.data.myRole || "viewer");
+      } catch {
         alert("Failed to load presentation");
         navigate("/documents");
       } finally {
@@ -37,50 +75,92 @@ export default function PresentationEditor() {
     fetchDoc();
   }, [id, navigate]);
 
-  // Save to backend (debounced)
+  // Save to backend (debounced). Viewers never save.
   useEffect(() => {
-    if (loading || slides.length === 0) return;
-    
+    if (loading || !dirty || slides.length === 0 || !canEdit) return;
+
     setSaving(true);
     const timeout = setTimeout(async () => {
       try {
         await API.patch(`/documents/${id}`, { slides });
         setSaving(false);
+        setDirty(false);
       } catch (err) {
         console.error(err);
       }
     }, 800);
     return () => clearTimeout(timeout);
-  }, [slides, id, loading]);
+  }, [slides, dirty, id, loading, canEdit]);
 
-  const addSlide = () => {
-    const newSlide = { id: Date.now().toString(), content: "New slide", bg: "#ffffff" };
-    setSlides([...slides, newSlide]);
-    setActiveSlide(slides.length);
+  // After "Restore" in History: load the restored slides and title from the server
+  const handleRestored = async () => {
+    const res = await API.get(`/documents/${id}`);
+    setTitle(res.data.title);
+    const loaded = normalizeSlides(res.data.slides);
+    setSlides(loaded.length > 0 ? loaded : [newSlide("title")]);
+    setActiveSlide(0);
+    setDirty(false); // these slides came from the server, nothing to save
+  };
+
+  // Every change goes through here so the autosave knows something changed
+  const changeSlides = (next) => {
+    setSlides(next);
+    setDirty(true);
+  };
+
+  const addSlide = (layout) => {
+    const current = slides[activeSlide];
+    // New slides keep the look of the slide before them
+    const theme = current ? { bg: current.bg, color: current.color } : THEMES[0];
+    const slide = { ...newSlide(layout, theme), bg: theme.bg, color: theme.color };
+    const next = [...slides.slice(0, activeSlide + 1), slide, ...slides.slice(activeSlide + 1)];
+    changeSlides(next);
+    setActiveSlide(activeSlide + 1);
+    setShowAddMenu(false);
+  };
+
+  const duplicateSlide = (index) => {
+    const copy = { ...slides[index], id: `${Date.now()}-copy` };
+    changeSlides([...slides.slice(0, index + 1), copy, ...slides.slice(index + 1)]);
+    setActiveSlide(index + 1);
   };
 
   const deleteSlide = (index) => {
     if (slides.length === 1) return alert("At least one slide is required");
-    const newSlides = slides.filter((_, i) => i !== index);
-    setSlides(newSlides);
+    changeSlides(slides.filter((_, i) => i !== index));
     setActiveSlide(Math.max(0, index - 1));
   };
 
-  const updateSlideContent = (index, newContent) => {
-    const newSlides = [...slides];
-    newSlides[index].content = newContent;
-    setSlides(newSlides);
+  const moveSlide = (index, delta) => {
+    const target = index + delta;
+    if (target < 0 || target >= slides.length) return;
+    const next = [...slides];
+    [next[index], next[target]] = [next[target], next[index]];
+    changeSlides(next);
+    setActiveSlide(target);
   };
 
-  const updateSlideBg = (index, color) => {
-    const newSlides = [...slides];
-    newSlides[index].bg = color;
-    setSlides(newSlides);
-  };
+  const updateSlide = (index, slide) => changeSlides(slides.map((s, i) => (i === index ? slide : s)));
 
-  const updateTitle = async (newTitle) => {
+  const updateTitle = async (e) => {
+    if (!canEdit) return;
+    const newTitle = e.target.value;
     setTitle(newTitle);
-    await API.patch(`/documents/${id}`, { title: newTitle });
+    try {
+      await API.patch(`/documents/${id}`, { title: newTitle });
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const toggleFavorite = async () => {
+    const next = !isFavorite;
+    setIsFavorite(next);
+    try {
+      await API.patch(`/documents/${id}`, { isFavorite: next });
+    } catch {
+      setIsFavorite(!next);
+    }
   };
 
   if (loading) {
@@ -92,108 +172,225 @@ export default function PresentationEditor() {
   }
 
   const currentSlide = slides[activeSlide];
-  const isDarkSlide = currentSlide?.bg === "#1e1e1e";
+  const layoutLabel = LAYOUTS.find((l) => l.id === currentSlide.layout)?.label || "";
+
+  const setImage = () => {
+    if (currentSlide.image) return updateSlide(activeSlide, { ...currentSlide, image: "" });
+    const url = window.prompt("Image address (a web link to the picture)");
+    if (url && url.trim()) updateSlide(activeSlide, { ...currentSlide, image: url.trim() });
+  };
 
   return (
     <div className="flex h-screen flex-col bg-[#faf9f6]">
-      {/* Topbar */}
-      <header className="flex items-center justify-between border-b border-gray-200 bg-white px-6 py-3">
-        <button onClick={() => navigate("/documents")} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-gray-600 transition hover:bg-gray-100">
-          <ArrowLeft size={16} /> Back
-        </button>
-        <input 
-          value={title}
-          onChange={(e) => updateTitle(e.target.value)}
-          className="mx-auto w-1/2 rounded-lg border border-transparent bg-transparent px-3 py-1.5 text-center text-sm font-semibold outline-none hover:border-gray-200 focus:border-violet-500"
-        />
-        <span className={`text-xs font-semibold ${saving ? "text-amber-500" : "text-emerald-600"}`}>
-          {saving ? "Saving..." : "✓ Saved"}
-        </span>
-      </header>
+      <EditorHeader
+        type="presentation"
+        title={title}
+        onTitleChange={updateTitle}
+        readOnly={!canEdit}
+        onBack={() => goBack(navigate)}
+        isFavorite={isFavorite}
+        onToggleFavorite={canEdit ? toggleFavorite : null}
+        status={saving ? "saving" : "synced"}
+        workspace={workspace}
+        onOpenWorkspace={() => navigate(`/workspace/${workspace._id}`)}
+        viewOnly={!canEdit}
+      >
+        <Avatar user={me} size={34} ring className="mr-2" />
+        <HeaderButton icon={Play} onClick={() => setPresenting(true)}>Present</HeaderButton>
+        <HeaderButton icon={History} active={panel === "history"} onClick={() => setPanel(panel === "history" ? null : "history")}>
+          History
+        </HeaderButton>
+        <HeaderButton icon={ActivityIcon} active={panel === "activity"} onClick={() => setPanel(panel === "activity" ? null : "activity")}>
+          Activity
+        </HeaderButton>
+        <HeaderButton icon={Share2} primary onClick={() => setShowShare(true)}>
+          {myRole === "owner" ? "Share" : "People"}
+        </HeaderButton>
+      </EditorHeader>
 
-      <div className="flex flex-1 overflow-hidden">
-        {/* Sidebar: Slide Thumbnails */}
-        <aside className="flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white p-4 overflow-y-auto">
-          <button onClick={addSlide} className="mb-4 flex w-full items-center justify-center gap-2 rounded-lg border-2 border-dashed border-gray-200 py-2 text-xs font-semibold text-gray-500 hover:border-violet-400 hover:text-violet-600">
-            <Plus size={14} /> Add Slide
-          </button>
-          <div className="space-y-3">
-            <AnimatePresence>
-              {slides.map((slide, i) => (
-                <motion.div
-                  key={slide.id}
-                  layout
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  onClick={() => setActiveSlide(i)}
-                  className={`group relative cursor-pointer rounded-lg border-2 transition ${
-                    activeSlide === i ? "border-violet-600 ring-2 ring-violet-100" : "border-gray-200 hover:border-gray-300"
-                  }`}
-                >
-                  <div className="flex aspect-video items-center justify-center overflow-hidden rounded-md p-2" style={{ background: slide.bg }}>
-                    <p className={`line-clamp-3 text-center text-[8px] font-bold ${slide.bg === "#1e1e1e" ? "text-white" : "text-gray-800"}`}>
-                      {slide.content}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between px-1 py-0.5">
-                    <span className="text-[10px] font-bold text-gray-500">Slide {i + 1}</span>
-                    <button onClick={(e) => { e.stopPropagation(); deleteSlide(i); }} className="rounded p-0.5 text-gray-400 opacity-0 group-hover:opacity-100 hover:text-red-500">
-                      <Trash2 size={12} />
+      {/* Slide toolbar */}
+      {canEdit && (
+        <div className="flex flex-wrap items-center gap-1 border-b border-gray-200 bg-white px-5 py-2">
+          <div className="relative">
+            <button
+              onClick={() => setShowAddMenu((v) => !v)}
+              className="flex items-center gap-1.5 rounded-lg bg-violet-50 px-3 py-1.5 text-sm font-semibold text-violet-600 transition hover:bg-violet-100"
+            >
+              <Plus size={15} /> Add slide
+            </button>
+            {showAddMenu && (
+              <>
+                <div className="fixed inset-0 z-20" onClick={() => setShowAddMenu(false)} />
+                <div className="absolute left-0 top-full z-30 mt-1 w-56 rounded-xl border border-gray-100 bg-white p-1.5 shadow-xl">
+                  {LAYOUTS.map((l) => (
+                    <button key={l.id} onClick={() => addSlide(l.id)} className="flex w-full flex-col rounded-lg px-3 py-2 text-left transition hover:bg-violet-50">
+                      <span className="text-xs font-bold text-gray-800">{l.label}</span>
+                      <span className="text-[11px] text-gray-400">{l.hint}</span>
                     </button>
-                  </div>
-                </motion.div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+          <IconButton title="Duplicate slide" onClick={() => duplicateSlide(activeSlide)}><Copy size={16} /></IconButton>
+          <IconButton title="Move up" onClick={() => moveSlide(activeSlide, -1)} disabled={activeSlide === 0}><ChevronUp size={16} /></IconButton>
+          <IconButton title="Move down" onClick={() => moveSlide(activeSlide, 1)} disabled={activeSlide === slides.length - 1}><ChevronDown size={16} /></IconButton>
+          <IconButton title="Delete slide" onClick={() => deleteSlide(activeSlide)} danger><Trash2 size={16} /></IconButton>
+
+          <div className="mx-2 h-6 w-px bg-gray-200" />
+          <label className="flex items-center gap-2 text-sm text-gray-500">
+            Layout:
+            <select
+              value={currentSlide.layout}
+              onChange={(e) => updateSlide(activeSlide, { ...currentSlide, layout: e.target.value })}
+              className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-sm font-medium text-gray-800 outline-none focus:border-violet-400"
+            >
+              {LAYOUTS.map((l) => (
+                <option key={l.id} value={l.id}>{l.label}</option>
               ))}
-            </AnimatePresence>
-          </div>
-        </aside>
+            </select>
+          </label>
 
-        {/* Main Canvas */}
-        <main className="flex flex-1 flex-col items-center justify-center bg-[#e5e7eb] p-8">
-          <div 
-            className="w-full max-w-4xl overflow-hidden rounded-xl shadow-2xl transition-all"
-            style={{ 
-              aspectRatio: "16 / 9", 
-              background: currentSlide.bg,
-            }}
-          >
-            <textarea
-              value={currentSlide.content}
-              onChange={(e) => updateSlideContent(activeSlide, e.target.value)}
-              className={`h-full w-full resize-none border-none bg-transparent p-12 text-center text-4xl font-bold leading-tight outline-none md:p-20 md:text-5xl ${
-                isDarkSlide ? "text-white placeholder:text-gray-500" : "text-gray-900 placeholder:text-gray-300"
-              }`}
-              placeholder="Type your slide content here..."
-            />
-          </div>
-        </main>
-
-        {/* Right Sidebar: Properties */}
-        <aside className="w-64 shrink-0 border-l border-gray-200 bg-white p-5">
-          <h3 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-gray-500">
-            <Palette size={14} /> Background
-          </h3>
-          <div className="grid grid-cols-4 gap-2">
-            {BG_COLORS.map((color) => (
+          <div className="mx-2 h-6 w-px bg-gray-200" />
+          <span className="text-sm text-gray-500">Theme:</span>
+          <div className="ml-1 flex items-center gap-1.5">
+            {THEMES.map((theme) => (
               <button
-                key={color}
-                onClick={() => updateSlideBg(activeSlide, color)}
-                className={`h-8 w-8 rounded-lg border-2 transition ${
-                  currentSlide.bg === color ? "border-violet-600 ring-2 ring-violet-100 scale-110" : "border-gray-200 hover:scale-105"
+                key={theme.id}
+                title={theme.name}
+                aria-label={`${theme.name} background`}
+                onClick={() => updateSlide(activeSlide, { ...currentSlide, bg: theme.bg, color: theme.color })}
+                className={`h-6 w-6 rounded-full border transition hover:scale-110 ${
+                  currentSlide.bg === theme.bg ? "border-violet-600 ring-2 ring-violet-200" : "border-gray-300"
                 }`}
-                style={{ background: color }}
+                style={{ background: theme.bg }}
               />
             ))}
           </div>
 
-          <div className="mt-8 border-t border-gray-100 pt-6">
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-gray-500">Layout Tip</h3>
-            <p className="text-xs leading-relaxed text-gray-500">
-              Keep it simple. One idea per slide. Use the text field to write your headline and content.
-            </p>
+          <div className="mx-2 h-6 w-px bg-gray-200" />
+          <button onClick={setImage} className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold transition hover:bg-gray-100 ${currentSlide.image ? "bg-violet-50 text-violet-600" : "text-gray-600"}`}>
+            {currentSlide.image ? <X size={15} /> : <ImageIcon size={15} />} {currentSlide.image ? "Remove image" : "Image"}
+          </button>
+          <button
+            onClick={() =>
+              updateSlide(activeSlide, {
+                ...currentSlide,
+                body: toggleBullets(currentSlide.body || ""),
+                body2: toggleBullets(currentSlide.body2 || ""),
+              })
+            }
+            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold text-gray-600 transition hover:bg-gray-100"
+          >
+            <List size={15} /> Bullets
+          </button>
+          <button onClick={() => setShowNotes((v) => !v)} className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold transition hover:bg-gray-100 ${showNotes ? "bg-violet-50 text-violet-600" : "text-gray-600"}`}>
+            <StickyNote size={15} /> Notes
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-1 overflow-hidden">
+        {/* Thumbnails */}
+        <aside className="flex w-64 shrink-0 flex-col overflow-y-auto border-r border-gray-200 bg-white p-4">
+          <div className="space-y-3">
+            <AnimatePresence initial={false}>
+              {slides.map((slide, i) => (
+                <motion.button
+                  type="button"
+                  key={slide.id}
+                  layout
+                  initial={{ opacity: 0, scale: 0.97 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.97 }}
+                  onClick={() => setActiveSlide(i)}
+                  aria-label={`Go to slide ${i + 1}`}
+                  className={`block w-full rounded-xl border-2 p-2 text-left transition ${
+                    activeSlide === i ? "border-violet-500 bg-violet-50/40" : "border-gray-200 hover:border-gray-300"
+                  }`}
+                >
+                  <p className="mb-1.5 text-xs font-semibold text-gray-600">Slide {i + 1}</p>
+                  <div className="pointer-events-none overflow-hidden rounded-lg"><SlideView slide={slide} /></div>
+                </motion.button>
+              ))}
+            </AnimatePresence>
+            {canEdit && (
+              <button
+                onClick={() => addSlide("content")}
+                className="flex w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-gray-300 py-8 text-sm font-medium text-gray-500 transition hover:border-violet-400 hover:text-violet-600"
+              >
+                <Plus size={18} /> New slide
+              </button>
+            )}
           </div>
         </aside>
+
+        {/* Canvas */}
+        <main className="flex flex-1 flex-col items-center overflow-y-auto px-8 py-8">
+          <div className="w-full max-w-5xl shadow-xl" style={{ borderRadius: "1.2%" }}>
+            <SlideView
+              key={currentSlide.id}
+              slide={currentSlide}
+              editable={canEdit}
+              onChange={(s) => updateSlide(activeSlide, s)}
+            />
+          </div>
+          <div className="mt-4 flex w-full max-w-5xl items-center justify-between">
+            <p className="text-sm text-gray-500">
+              Slide {activeSlide + 1} of {slides.length} · {layoutLabel}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setActiveSlide((i) => Math.max(0, i - 1))}
+                disabled={activeSlide === 0}
+                className="flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-40"
+              >
+                <ChevronLeft size={14} /> Prev
+              </button>
+              <button
+                onClick={() => setActiveSlide((i) => Math.min(slides.length - 1, i + 1))}
+                disabled={activeSlide === slides.length - 1}
+                className="flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-40"
+              >
+                Next <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+
+          {(showNotes || (!canEdit && currentSlide.notes)) && (
+            <div className="mt-5 w-full max-w-5xl rounded-xl border border-gray-200 bg-white p-4">
+              <p className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-500">
+                <StickyNote size={13} /> Speaker notes
+              </p>
+              <textarea
+                aria-label="Speaker notes"
+                value={currentSlide.notes || ""}
+                readOnly={!canEdit}
+                onChange={(e) => updateSlide(activeSlide, { ...currentSlide, notes: e.target.value })}
+                placeholder="Write what you want to say on this slide. Only you and your team see this, never the audience."
+                rows={3}
+                className="w-full resize-y rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-violet-400"
+              />
+            </div>
+          )}
+        </main>
+
+        <AnimatePresence>
+          {panel === "history" && (
+            <VersionsPanel documentId={id} canEdit={canEdit} onRestored={handleRestored} onClose={() => setPanel(null)} />
+          )}
+          {panel === "activity" && <ActivityPanel scope="document" id={id} onClose={() => setPanel(null)} />}
+        </AnimatePresence>
       </div>
+
+      <ShareModal
+        documentId={id}
+        isOpen={showShare}
+        onClose={() => setShowShare(false)}
+        onLeft={() => navigate("/documents")}
+      />
+
+      {presenting && <PresentMode slides={slides} startIndex={activeSlide} onClose={() => setPresenting(false)} />}
     </div>
   );
 }
