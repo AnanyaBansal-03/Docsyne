@@ -157,3 +157,4 @@ Open **http://localhost:5173**.
 | View and read history / activity | ✅ | ✅ | ✅ |
 | Edit, comment | ✅ | ✅ | ❌ |
 | Save / restore versions | ✅ | ✅ | ❌ |
+| Share, change roles, restrict, delete | ✅ | ❌ | ❌ |
